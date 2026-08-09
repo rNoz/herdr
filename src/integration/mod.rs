@@ -266,6 +266,12 @@ const MASTRACODE_HOOK_EVENTS: [(&str, &str); 11] = [
     ("AgentEnd", "idle"),
     ("Stop", "idle"),
 ];
+// The auggie cli ships for macOS and Linux (Windows only through WSL), so a
+// single unix shell asset covers every platform herdr can install it on.
+const AUGGIE_HOOK_INSTALL_NAME: &str = "herdr-agent-state.sh";
+const AUGGIE_HOOK_ASSET: &str = include_str!("assets/auggie/herdr-agent-state.sh");
+const AUGGIE_INTEGRATION_VERSION: u32 = 1;
+
 const GROK_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
     "herdr-agent-state.ps1"
 } else {

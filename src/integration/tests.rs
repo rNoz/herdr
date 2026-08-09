@@ -103,6 +103,7 @@ fn clear_integration_path_env() {
     std::env::remove_var(QODERCLI_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(CURSOR_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(ANTIGRAVITY_CLI_CONFIG_DIR_ENV_VAR);
+    std::env::remove_var(AUGGIE_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(GROK_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(GROK_HOME_ENV_VAR);
 }
@@ -2119,6 +2120,199 @@ fn droid_v1_integration_status_is_outdated() {
     assert_eq!(droid.state, IntegrationStatusKind::Outdated);
 
     std::env::remove_var("HOME");
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_auggie_writes_hook_and_preserves_existing_settings() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let auggie_dir = base.join("augment");
+    fs::create_dir_all(&auggie_dir).unwrap();
+    // A pre-existing user hook on another event and an unrelated key must both
+    // survive the install untouched.
+    fs::write(
+        auggie_dir.join("settings.json"),
+        r#"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/local/bin/user-stop.sh"}]}]}}"#,
+    )
+    .unwrap();
+    std::env::set_var(AUGGIE_CONFIG_DIR_ENV_VAR, &auggie_dir);
+
+    let installed = install_auggie().unwrap();
+
+    assert_eq!(
+        installed.hook_path,
+        auggie_dir.join("hooks").join(AUGGIE_HOOK_INSTALL_NAME)
+    );
+    assert_eq!(installed.settings_path, auggie_dir.join("settings.json"));
+    let hook_content = fs::read_to_string(&installed.hook_path).unwrap();
+    assert_eq!(hook_content, AUGGIE_HOOK_ASSET);
+
+    let settings: Value =
+        serde_json::from_str(&fs::read_to_string(&installed.settings_path).unwrap()).unwrap();
+    assert_eq!(settings["theme"], "dark");
+    assert_eq!(
+        settings["hooks"]["Stop"][0]["hooks"][0]["command"],
+        "/usr/local/bin/user-stop.sh"
+    );
+    let session_command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        session_command.contains(AUGGIE_HOOK_INSTALL_NAME) && session_command.ends_with(" session"),
+        "expected auggie SessionStart hook command to end with ' session', got {session_command}"
+    );
+    // Auggie hook timeouts are milliseconds: 10_000, not the 10 (seconds)
+    // used by the claude or droid installers.
+    assert_eq!(
+        settings["hooks"]["SessionStart"][0]["hooks"][0]["timeout"],
+        10_000
+    );
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_auggie_is_idempotent_for_hook_entries() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let auggie_dir = base.join("augment");
+    fs::create_dir_all(&auggie_dir).unwrap();
+    std::env::set_var(AUGGIE_CONFIG_DIR_ENV_VAR, &auggie_dir);
+
+    install_auggie().unwrap();
+    install_auggie().unwrap();
+
+    let settings: Value =
+        serde_json::from_str(&fs::read_to_string(auggie_dir.join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        settings["hooks"]["SessionStart"].as_array().unwrap().len(),
+        1,
+        "expected hooks.SessionStart to be idempotent"
+    );
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+#[test]
+fn install_auggie_reconverges_drifted_hook_entry() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let auggie_dir = base.join("augment");
+    fs::create_dir_all(&auggie_dir).unwrap();
+    std::env::set_var(AUGGIE_CONFIG_DIR_ENV_VAR, &auggie_dir);
+
+    install_auggie().unwrap();
+    // Simulate a drifted registration: same command, wrong timeout. The
+    // replace is scoped to the timeout field so a path containing the digit
+    // string cannot collide with it.
+    let settings_path = auggie_dir.join("settings.json");
+    let drifted = fs::read_to_string(&settings_path)
+        .unwrap()
+        .replace("\"timeout\": 10000", "\"timeout\": 10");
+    fs::write(&settings_path, drifted).unwrap();
+
+    install_auggie().unwrap();
+
+    let settings: Value =
+        serde_json::from_str(&fs::read_to_string(&settings_path).unwrap()).unwrap();
+    let entries = settings["hooks"]["SessionStart"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "reinstall must not duplicate the entry");
+    assert_eq!(entries[0]["hooks"][0]["timeout"], 10_000);
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_auggie_errors_when_augment_dir_missing() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    std::env::set_var(AUGGIE_CONFIG_DIR_ENV_VAR, base.join("missing"));
+
+    let err = install_auggie().unwrap_err();
+    assert!(err.to_string().contains("augment directory not found"));
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn uninstall_auggie_removes_only_herdr_hook_entries() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let auggie_dir = base.join("augment");
+    fs::create_dir_all(&auggie_dir).unwrap();
+    fs::write(
+        auggie_dir.join("settings.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/local/bin/user-stop.sh"}]}]}}"#,
+    )
+    .unwrap();
+    std::env::set_var(AUGGIE_CONFIG_DIR_ENV_VAR, &auggie_dir);
+
+    install_auggie().unwrap();
+    // Seed a stale bare-form registration (no action suffix) next to the
+    // current one; uninstall must remove both forms.
+    let settings_path = auggie_dir.join("settings.json");
+    let mut settings: Value =
+        serde_json::from_str(&fs::read_to_string(&settings_path).unwrap()).unwrap();
+    let hook_path = auggie_dir.join("hooks").join(AUGGIE_HOOK_INSTALL_NAME);
+    settings["hooks"]["SessionStart"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"hooks": [{"type": "command", "command": hook_command(&hook_path, None)}]}));
+    fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&settings).unwrap(),
+    )
+    .unwrap();
+
+    let result = uninstall_auggie().unwrap();
+
+    assert!(result.removed_hook_file);
+    assert!(result.updated_settings);
+    assert!(!result.hook_path.exists());
+    let settings: Value =
+        serde_json::from_str(&fs::read_to_string(auggie_dir.join("settings.json")).unwrap())
+            .unwrap();
+    assert!(
+        settings["hooks"].get("SessionStart").is_none(),
+        "herdr SessionStart entries must be removed in both forms: {settings}"
+    );
+    assert_eq!(
+        settings["hooks"]["Stop"][0]["hooks"][0]["command"], "/usr/local/bin/user-stop.sh",
+        "unrelated user hooks must survive uninstall"
+    );
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn auggie_status_is_outdated_when_settings_registration_is_missing() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let auggie_dir = base.join("augment");
+    fs::create_dir_all(&auggie_dir).unwrap();
+    std::env::set_var(AUGGIE_CONFIG_DIR_ENV_VAR, &auggie_dir);
+
+    install_auggie().unwrap();
+    // Simulate the user (or another tool) dropping the SessionStart
+    // registration while leaving the hook script in place: auggie would never
+    // invoke the hook, so the install must not report as current.
+    fs::write(auggie_dir.join("settings.json"), r#"{"hooks":{}}"#).unwrap();
+
+    let statuses = installed_integration_statuses();
+    let auggie = statuses
+        .iter()
+        .find(|status| status.target == crate::api::schema::IntegrationTarget::Auggie)
+        .unwrap();
+    assert_eq!(auggie.state, IntegrationStatusKind::Outdated);
+    assert_eq!(auggie.installed_version, Some(AUGGIE_INTEGRATION_VERSION));
+
+    clear_integration_path_env();
     let _ = fs::remove_dir_all(base);
 }
 

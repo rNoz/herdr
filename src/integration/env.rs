@@ -18,6 +18,7 @@ pub(crate) const COPILOT_HOME_ENV_VAR: &str = "COPILOT_HOME";
 pub(crate) const QODERCLI_CONFIG_DIR_ENV_VAR: &str = "QODER_CONFIG_DIR";
 pub(crate) const CURSOR_CONFIG_DIR_ENV_VAR: &str = "CURSOR_CONFIG_DIR";
 pub(crate) const ANTIGRAVITY_CLI_CONFIG_DIR_ENV_VAR: &str = "ANTIGRAVITY_CLI_CONFIG_DIR";
+pub(crate) const AUGGIE_CONFIG_DIR_ENV_VAR: &str = "AUGMENT_CONFIG_DIR";
 pub(crate) const GROK_CONFIG_DIR_ENV_VAR: &str = "GROK_CONFIG_DIR";
 /// The grok CLI's own config-home override (documented alongside
 /// `$GROK_HOME/config.toml` and `$GROK_HOME/auth.json`).
@@ -80,6 +81,14 @@ pub(crate) fn devin_dir() -> io::Result<PathBuf> {
 
 pub(crate) fn droid_dir() -> io::Result<PathBuf> {
     Ok(home_dir()?.join(".factory"))
+}
+
+/// Auggie reads user-level settings from `~/.augment/settings.json`. It has no
+/// documented config-home override of its own (`--augment-cache-dir` relocates
+/// the cache, not the settings file), so `AUGMENT_CONFIG_DIR` exists purely as
+/// a herdr test seam.
+pub(crate) fn auggie_dir() -> io::Result<PathBuf> {
+    config_dir_from_env_or_home(AUGGIE_CONFIG_DIR_ENV_VAR, &[".augment"])
 }
 
 pub(crate) fn config_dir_from_env_or_home(

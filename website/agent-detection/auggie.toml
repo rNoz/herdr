@@ -1,0 +1,80 @@
+id = "auggie"
+version = "2026.08.09.1"
+min_engine_version = 1
+updated_at = "2026-08-09T00:00:00Z"
+aliases = ["augment"]
+
+# Evidence: auggie 0.35.0 live pane reads via `herdr agent read --source
+# detection` at 80 columns (narrow two-line footer) and 135 columns.
+#
+# Auggie sets an OSC title, but it is a task-derived summary rather than a
+# state signal: the same session showed "run the shell" while a tool was
+# executing and "Execute Sleep" once the turn had finished. The title is
+# therefore never used for state, and `--no-update-terminal-title` removes it
+# entirely.
+#
+# The footer hint is not usable for state: " ? to show shortcuts" is drawn
+# both while idle and while working, so idle is left to the default
+# known-agent fallback instead of being asserted by a rule.
+#
+# Both blocked shapes replace the prompt box with a bordered dialog and put
+# their controls on the last non-empty line:
+#   " [A]llow [D]eny"                                      (tool approval)
+#   " [↑↓] Navigate • [Enter] Select • [Esc] Decline"      (ask-user dialog)
+# The dialog heading ("Tool Approval Required", "Choose a response:") scrolls
+# away on short panes, so the control row is the invariant, not the heading.
+# Note the first-run indexing dialog instead ends with "[Enter] Confirm" plus
+# "Esc to skip", which deliberately matches neither rule.
+
+[[rules]]
+id = "tool_approval_blocked"
+state = "blocked"
+priority = 1200
+region = "bottom_non_empty_lines(1)"
+visible_blocker = true
+line_regex = ['(?i)\[a\]llow.*\[d\]eny']
+
+[[rules]]
+id = "ask_user_dialog_blocked"
+state = "blocked"
+priority = 1190
+region = "bottom_non_empty_lines(1)"
+visible_blocker = true
+line_regex = ['(?i)\[enter\]\s+select.*\[esc\]\s+decline']
+
+# While a turn runs, the composer always shows a queue placeholder instead of
+# the idle prompt hint: "Message will be queued and run after current task"
+# with an empty queue, or "Message will be queued (N already queued)" once
+# prompts are queued. The shared prefix is the invariant. It disappears when
+# the last turn ends, when a blocking dialog replaces the composer, or when
+# the user has typed text. The box sits at a fixed position above the footer:
+# content at depth 4 to 5 counting non-empty lines up from the bottom (cwd
+# line, footer, box bottom, then one or two wrapped content lines).
+[[rules]]
+id = "queued_composer_working"
+state = "working"
+priority = 200
+region = "bottom_non_empty_lines(5)"
+visible_working = true
+contains = ["Message will be queued"]
+
+# Working turns also draw one status line directly above the prompt box:
+#   " ⠴ Sending request... (6s • esc to interrupt)"
+#   " ⠙ Executing tools... (14s • esc to interrupt)"
+# a braille spinner plus an "esc to interrupt" suffix on the same line. The
+# status line is replaced by ordinary transcript output once the turn ends,
+# and the TUI redraws that region rather than scrolling it, so the suffix does
+# not linger in recent history. This is the signal that remains when the
+# composer holds typed text. Counting non-empty lines up from the bottom, the
+# layout is: cwd line, footer, box bottom, box content, box top, status line,
+# at depth 6 to 7 depending on footer wrap; 8 lines adds wrap headroom. With a
+# non-empty queue the status line gains a wrapped "• /queue to manage)" suffix
+# and queued items list, which can push it deeper; the composer rule above
+# covers that case.
+[[rules]]
+id = "spinner_status_working"
+state = "working"
+priority = 190
+region = "bottom_non_empty_lines(8)"
+visible_working = true
+line_regex = ['(?i)^\s*[\x{2800}-\x{28FF}]\s.*esc to interrupt']

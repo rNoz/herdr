@@ -207,6 +207,20 @@ Herdr は Droid フックに `~/.factory` を使います。Factory の設定デ
 
 Droid がセッション開始イベントを発行した後、Herdr は報告されたセッション id を使って `droid --resume <id>` でペインを resume できます。
 
+## Auggie
+
+Auggie フックをインストールします:
+
+```bash
+herdr integration install auggie
+```
+
+Auggie フックは、他のインテグレーションと同じローカルソケット API を通じてセッション識別を報告します。Auggie のフックには権限プロンプトなどのブロック状態に対応するイベントがないため、ライフサイクル状態は引き続き Herdr のスクリーンマニフェスト検出から得られます。
+
+Herdr は Auggie フックに `~/.augment` を使います。Augment の設定ディレクトリはあらかじめ存在している必要があります。インストールは `hooks/herdr-agent-state.sh` を書き込み、`settings.json` の `hooks` オブジェクトに Herdr の `SessionStart` コマンドエントリを追加します。関係ないフックや設定はそのまま残ります。Auggie はすべての設定レイヤーからフックを読み込むため、独自のフックを持つワークスペースレベルの `settings.json` や `settings.local.json` がユーザーレベルのエントリより優先される場合があります。アンインストールは `settings.json` から Herdr のエントリを削除し、フックスクリプトを削除します。
+
+Auggie がセッション開始イベントを発行した後、Herdr は報告された会話 id を使って `auggie --resume <id>` でペインを resume できます。
+
 ## OpenCode
 
 OpenCode プラグインをインストールします:

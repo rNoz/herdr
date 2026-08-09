@@ -360,6 +360,104 @@ fn devin_manifest_detects_idle_working_and_blocked_states() {
 }
 
 #[test]
+fn auggie_manifest_detects_idle_working_and_blocked_states() {
+    // Frames reduced from live `herdr agent read --source detection` captures
+    // of auggie 0.35.0 at 80 and 135 columns; see the manifest comments.
+    let idle = explain(
+        Agent::Auggie,
+        "›\n──────────────────────────────────────────────────────────────\n ? to show shortcuts                 [Prism (Claude + Gemini)]\n                                   /private/var/tmp/auggie-e2…",
+    );
+    assert_eq!(idle.state, AgentState::Idle);
+
+    // While a turn runs with an empty queue, the composer shows the queue
+    // placeholder; the spinner status line sits above the prompt box.
+    let working = explain(
+        Agent::Auggie,
+        "● Terminal - sleep 60\n\n ⠴ Executing tools... (13s • esc to interrupt)\n──────────────────────────────────────────────────────────────\n› Message will be queued and run after current task • Press ↑ to edit queue\n──────────────────────────────────────────────────────────────\n ? to show shortcuts                                                           [Prism (Claude + Gemini)]  /private/var/tmp/auggie-e2e/ws",
+    );
+    assert_eq!(working.state, AgentState::Working);
+    assert_eq!(
+        working.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+        Some("queued_composer_working")
+    );
+    assert!(working.visible_working);
+
+    // With a non-empty queue the composer text changes to "(N already queued)"
+    // and the status line gains a wrapped "• /queue to manage)" suffix plus a
+    // queued-items list, pushing it out of the bounded spinner window.
+    let working_queued = explain(
+        Agent::Auggie,
+        " ⠲ Executing tools... (53s • esc to interrupt • /queue to\n manage)\n   1. What is 2+2? Reply with just the number.\n──────────────────────────────────────────────────────────────\n› Message will be queued (1 already queued) • Press ↑\n  to edit queue\n──────────────────────────────────────────────────────────────\n ? to show shortcuts                 [Prism (Claude + Gemini)]\n                                   /private/var/tmp/auggie-e2…",
+    );
+    assert_eq!(working_queued.state, AgentState::Working);
+    assert_eq!(
+        working_queued
+            .matched_rule
+            .as_ref()
+            .map(|rule| rule.id.as_str()),
+        Some("queued_composer_working")
+    );
+
+    // The spinner rule covers a composer holding typed text: no placeholder is
+    // drawn, so the status line is the only signal left. Frame constructed by
+    // analogy from the captured layouts (typed text replaces the placeholder
+    // in place).
+    let working_typed_composer = explain(
+        Agent::Auggie,
+        "● Terminal - sleep 45\n\n ⠴ Executing tools... (13s • esc to interrupt)\n──────────────────────────────────────────────────────────────\n› draft text in composer\n──────────────────────────────────────────────────────────────\n ? to show shortcuts                                                           [Prism (Claude + Gemini)]  /private/var/tmp/auggie-e2e/ws",
+    );
+    assert_eq!(working_typed_composer.state, AgentState::Working);
+    assert_eq!(
+        working_typed_composer
+            .matched_rule
+            .as_ref()
+            .map(|rule| rule.id.as_str()),
+        Some("spinner_status_working")
+    );
+
+    let tool_approval = explain(
+        Agent::Auggie,
+        "● Terminal - sleep 60\n╭─────────────────────────────────────────────────────────────╮\n│  Tool Approval Required                                     │\n│  Terminal: sleep 60                                         │\n╰─────────────────────────────────────────────────────────────╯\n [A]llow [D]eny",
+    );
+    assert_eq!(tool_approval.state, AgentState::Blocked);
+    assert_eq!(
+        tool_approval
+            .matched_rule
+            .as_ref()
+            .map(|rule| rule.id.as_str()),
+        Some("tool_approval_blocked")
+    );
+    assert!(tool_approval.visible_blocker);
+
+    let ask_user = explain(
+        Agent::Auggie,
+        "╭─────────────────────────────────────────────────────────────╮\n│  Choose a response:                                         │\n│  ▸ 1) Proceed                                               │\n│    2) Stop                                                  │\n╰─────────────────────────────────────────────────────────────╯\n [↑↓] Navigate • [Enter] Select • [Esc] Decline",
+    );
+    assert_eq!(ask_user.state, AgentState::Blocked);
+    assert_eq!(
+        ask_user.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+        Some("ask_user_dialog_blocked")
+    );
+    assert!(ask_user.visible_blocker);
+
+    // The first-run indexing dialog ends with "[Enter] Confirm" and "Esc to
+    // skip", not the ask-user controls; it must not be read as blocked.
+    let indexing_dialog = explain(
+        Agent::Auggie,
+        "     [3] Index this workspace for this session\n\n     [4] Skip indexing for this session\n\n\n [↑↓] Navigate • [Enter] Confirm\n\n Press 1/2/3/4 to select directly • Esc to skip",
+    );
+    assert_eq!(indexing_dialog.state, AgentState::Idle);
+
+    // Once the turn ends the status line is replaced by ordinary transcript
+    // output and the composer returns to its idle prompt.
+    let idle_after_turn = explain(
+        Agent::Auggie,
+        "● Terminal - touch /var/tmp/auggie-e2e/approval-probe\n  ⎿ Command completed\n\n● Command completed successfully with exit code 0.\n──────────────────────────────────────────────────────────────\n›\n──────────────────────────────────────────────────────────────\n ? to show shortcuts                 [Prism (Claude + Gemini)]\n                                   /private/var/tmp/auggie-e2…",
+    );
+    assert_eq!(idle_after_turn.state, AgentState::Idle);
+}
+
+#[test]
 fn manifest_validation_rejects_unknown_fields_empty_rules_invalid_regions_and_regexes() {
     assert!(parse_manifest(
         r#"

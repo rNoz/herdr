@@ -207,6 +207,20 @@ Herdr 的 Droid 钩子使用 `~/.factory`。Factory 配置目录必须已经存�
 
 在 Droid 发出会话启动事件后,Herdr 可以用上报的会话 id 通过 `droid --resume <id>` 恢复该窗格。
 
+## Auggie
+
+安装 Auggie 钩子:
+
+```bash
+herdr integration install auggie
+```
+
+Auggie 钩子通过与其他集成相同的本地 socket API 上报会话身份。由于 Auggie 钩子没有针对权限提示或其他阻塞状态的事件,生命周期状态仍来自 Herdr 的屏幕清单检测。
+
+Herdr 的 Auggie 钩子使用 `~/.augment`。Augment 配置目录必须已经存在。安装会写入 `hooks/herdr-agent-state.sh`,并向 `settings.json` 的 `hooks` 对象添加 Herdr 的 `SessionStart` 命令条目,不改动无关的钩子和设置。Auggie 会从所有设置层读取钩子,如果工作区级 `settings.json` 或 `settings.local.json` 配置了自己的钩子,可能优先于用户级条目。卸载会从 `settings.json` 移除 Herdr 条目并删除钩子脚本。
+
+在 Auggie 发出会话启动事件后,Herdr 可以用上报的会话 id 通过 `auggie --resume <id>` 恢复该窗格。
+
 ## OpenCode
 
 安装 OpenCode 插件:

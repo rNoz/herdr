@@ -1048,6 +1048,17 @@
             "on",
             "off"
           ]
+        },
+        {
+          "key": "ui.sound.agents.auggie",
+          "type": "enum",
+          "default": "\"default\"",
+          "description": "Sound override for detected Auggie agents.",
+          "values": [
+            "default",
+            "on",
+            "off"
+          ]
         }
       ]
     },
