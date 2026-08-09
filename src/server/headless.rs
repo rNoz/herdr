@@ -1458,6 +1458,11 @@ impl HeadlessServer {
         self.server_config_diagnostic_without_keybindings =
             server_config_diagnostic_without_keybindings;
         self.sync_foreground_client_state();
+        // The cached host terminal theme (foreground client's OSC 10/11/4
+        // answers) can be stale after the host changed themes without a
+        // Mode 2031 event, e.g. a config-driven theme switch. Re-query
+        // through every client; replies arrive as regular input events.
+        self.send_to_all_clients(ServerMessage::QueryHostTerminalTheme);
         report
     }
 
@@ -9787,6 +9792,54 @@ next_tab = ""
             other => panic!("expected ReloadSoundConfig, got {other:?}"),
         }
         assert!(!server.app.state.request_client_config_reload);
+    }
+
+    #[test]
+    fn reload_server_config_requests_host_theme_requery_from_clients() {
+        let path = std::env::temp_dir().join(format!(
+            "herdr-headless-reload-requery-{}-{}.toml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&path, "onboarding = false\n").unwrap();
+        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
+
+        let mut server = test_headless_server();
+        let (client_tx, client_control_rx, _client_rx) = test_client_writer();
+        server.clients.insert(
+            1,
+            ClientConnection::new(
+                (80, 24),
+                crate::kitty_graphics::HostCellSize::default(),
+                crate::terminal_theme::TerminalTheme::default(),
+                None,
+                1,
+                RenderEncoding::SemanticFrame,
+                Some(client_tx),
+            ),
+        );
+
+        let report = server.reload_server_config(true);
+
+        assert!(matches!(
+            report.status,
+            crate::config::ConfigReloadStatus::Applied
+        ));
+        match read_server_message(
+            client_control_rx
+                .recv_timeout(Duration::from_millis(100))
+                .expect("host theme requery message"),
+        ) {
+            ServerMessage::QueryHostTerminalTheme => {}
+            other => panic!("expected QueryHostTerminalTheme, got {other:?}"),
+        }
+
+        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

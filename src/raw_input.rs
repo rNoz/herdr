@@ -641,7 +641,9 @@ fn input_flush_timeout_ms(framer: &RawInputFramer) -> i32 {
     }
 }
 
-pub fn spawn_input_reader() -> mpsc::Receiver<RawInputEvent> {
+pub fn spawn_input_reader(
+    host_color_query_rearm: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> mpsc::Receiver<RawInputEvent> {
     let (tx, rx) = mpsc::channel(256);
 
     std::thread::spawn(move || {
@@ -659,6 +661,12 @@ pub fn spawn_input_reader() -> mpsc::Receiver<RawInputEvent> {
             match reader.read(&mut scratch) {
                 Ok(0) => break,
                 Ok(n) => {
+                    // Set right before a host theme query is written to stdout
+                    // (e.g. config reload); re-arm the reply hold before the
+                    // reply bytes can be framed (#549).
+                    if host_color_query_rearm.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                        framer.host_color_query_sent();
+                    }
                     send_raw_input_events(framer.push(&scratch[..n]), &tx, &mut pending_palette);
 
                     if stdin_read_ready(&reader, input_flush_timeout_ms(&framer)) == Some(false) {

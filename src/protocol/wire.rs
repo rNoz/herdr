@@ -713,6 +713,11 @@ pub enum ServerMessage {
     /// Client-local runtime config changed on disk; refresh it without reconnecting.
     ReloadSoundConfig,
 
+    /// Ask the client to re-query the host terminal default colors and palette
+    /// (OSC 10/11/4), refreshing the cached host terminal theme after a config
+    /// reload. Sent to every client because any of them can become foreground.
+    QueryHostTerminalTheme,
+
     /// Whether the client should currently capture host mouse input.
     MouseCapture {
         /// True when Herdr mouse UI is enabled or the focused pane app requests mouse reporting.
@@ -1562,6 +1567,15 @@ mod tests {
     #[test]
     fn server_reload_sound_config_roundtrip() {
         let msg = ServerMessage::ReloadSoundConfig;
+        let encoded = bincode::serde::encode_to_vec(&msg, bincode::config::standard()).unwrap();
+        let (decoded, _): (ServerMessage, _) =
+            bincode::serde::decode_from_slice(&encoded, bincode::config::standard()).unwrap();
+        assert_eq!(msg, decoded);
+    }
+
+    #[test]
+    fn server_query_host_terminal_theme_roundtrip() {
+        let msg = ServerMessage::QueryHostTerminalTheme;
         let encoded = bincode::serde::encode_to_vec(&msg, bincode::config::standard()).unwrap();
         let (decoded, _): (ServerMessage, _) =
             bincode::serde::decode_from_slice(&encoded, bincode::config::standard()).unwrap();

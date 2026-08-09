@@ -1410,6 +1410,10 @@ async fn run_client_loop(
     let stdin_tx = event_tx.clone();
     let stdin_mouse_capture_active = host_mouse_capture_active.clone();
     let stdin_sgr_pixels_active = host_sgr_pixels_active.clone();
+    // Set before writing a host theme query to stdout so the stdin reader
+    // re-arms its OSC reply hold before the reply bytes can arrive (#549).
+    let host_color_query_rearm = Arc::new(AtomicBool::new(false));
+    let stdin_color_query_rearm = host_color_query_rearm.clone();
     #[cfg(unix)]
     let stdin_direct_response = state.direct_graphics_response.clone();
     #[cfg(unix)]
@@ -1425,6 +1429,7 @@ async fn run_client_loop(
             will_query_host_cell_size,
             stdin_mouse_capture_active,
             stdin_sgr_pixels_active,
+            stdin_color_query_rearm,
             #[cfg(unix)]
             stdin_direct_response,
             #[cfg(unix)]
@@ -1818,6 +1823,14 @@ async fn run_client_loop(
                         &mut state.draw_host_cursor,
                         &mut state.remote_image_paste_key,
                     );
+                }
+                ServerMessage::QueryHostTerminalTheme => {
+                    if state.attach_escape.is_none() && should_query_host_terminal_theme() {
+                        // Arm the stdin framer's reply hold first so a reply
+                        // split at its ESC introducer cannot leak as input.
+                        host_color_query_rearm.store(true, Ordering::SeqCst);
+                        query_host_terminal_theme();
+                    }
                 }
                 ServerMessage::MouseCapture {
                     enabled,

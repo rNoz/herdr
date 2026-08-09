@@ -108,6 +108,7 @@ pub struct App {
     pub(crate) last_focus: Option<(usize, crate::layout::PaneId)>,
     pub(crate) no_session: bool,
     pub(crate) input_rx: Option<mpsc::Receiver<crate::raw_input::RawInputEvent>>,
+    pub(crate) host_color_query_rearm: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) last_terminal_size: Option<(u16, u16)>,
     pub(crate) config_diagnostic_deadline: Option<Instant>,
     pub(crate) toast_deadline: Option<Instant>,
@@ -772,6 +773,7 @@ impl App {
             last_focus,
             no_session,
             input_rx: None,
+            host_color_query_rearm: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             last_terminal_size: terminal::size().ok(),
             render_notify,
             render_dirty,
@@ -910,7 +912,9 @@ impl App {
 
     pub async fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         if self.input_rx.is_none() {
-            self.input_rx = Some(crate::raw_input::spawn_input_reader());
+            self.input_rx = Some(crate::raw_input::spawn_input_reader(
+                self.host_color_query_rearm.clone(),
+            ));
         }
         self.query_host_terminal_theme();
 
@@ -1346,7 +1350,18 @@ impl App {
     }
 
     pub(crate) fn reload_config(&mut self) -> crate::config::ConfigReloadReport {
-        self.apply_config_from_disk(true)
+        let report = self.apply_config_from_disk(true);
+        // The host terminal theme may have changed without a Mode 2031 event
+        // (e.g. a config-driven theme switch in the outer terminal). Re-query
+        // it so the cached theme that feeds the UI and pane OSC 10/11/4
+        // answers reflects the current host. Only meaningful once the input
+        // reader (and thus a real host terminal) exists.
+        if self.input_rx.is_some() {
+            self.host_color_query_rearm
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.query_host_terminal_theme();
+        }
+        report
     }
 
     pub(crate) fn take_config_reloaded_from_disk(&mut self) -> bool {
